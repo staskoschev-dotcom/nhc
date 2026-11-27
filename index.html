@@ -2302,6 +2302,220 @@
       return { bytes: bytes, width: targetWidth, height: targetHeight };
     }
 
+    // --- JPG-Export: zeichnet dasselbe Layout auf eine Canvas ---
+    const WIN_ANSI_REVERSE = (function () {
+      const map = {};
+      Object.keys(WIN_ANSI).forEach(function (unicode) {
+        map[WIN_ANSI[unicode]] = String.fromCharCode(Number(unicode));
+      });
+      return map;
+    })();
+
+    function winAnsiChar(byte) {
+      if ((byte >= 32 && byte <= 126) || byte >= 160) return String.fromCharCode(byte);
+      return WIN_ANSI_REVERSE[byte] || '?';
+    }
+
+    function decodePdfHex(token) {
+      const hex = token.replace(/^</, '').replace(/>$/, '');
+      let out = '';
+      for (let i = 0; i + 1 < hex.length; i += 2) {
+        out += winAnsiChar(parseInt(hex.substr(i, 2), 16));
+      }
+      return out;
+    }
+
+    let embeddedFontPromise = null;
+    function ensureEmbeddedFonts() {
+      if (typeof FontFace === 'undefined') return Promise.resolve();
+      if (!embeddedFontPromise) {
+        embeddedFontPromise = Promise.all([
+          new FontFace('EveCalibri',
+            'url(data:font/ttf;base64,' + CALIBRI_FONT_BASE64 + ') format("truetype")').load(),
+          new FontFace('EveCalibriBold',
+            'url(data:font/ttf;base64,' + CALIBRI_BOLD_FONT_BASE64 + ') format("truetype")').load()
+        ]).then(function (faces) {
+          faces.forEach(function (face) { document.fonts.add(face); });
+        }).catch(function (error) {
+          console.warn('Eingebettete Schrift konnte nicht geladen werden.', error);
+        });
+      }
+      return embeddedFontPromise;
+    }
+
+    function loadJpegImage(bytes) {
+      return new Promise(function (resolve, reject) {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+        const img = new Image();
+        img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = function (error) { URL.revokeObjectURL(url); reject(error); };
+        img.src = url;
+      });
+    }
+
+    function pdfRgb(parts) {
+      return 'rgb(' + Math.round(parts[0] * 255) + ', ' + Math.round(parts[1] * 255) +
+        ', ' + Math.round(parts[2] * 255) + ')';
+    }
+
+    function drawLayout(ctx, layout, scale, images) {
+      const pageHeight = layout.pageHeight;
+      const X = function (v) { return v * scale; };
+      const Y = function (v) { return (pageHeight - v) * scale; };
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, layout.pageWidth * scale, pageHeight * scale);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#000000';
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = scale;
+
+      let lineWidth = 1;
+      let tx = 0;
+      let ty = 0;
+      let nums = [];
+      let pendingHex = null;
+      let pendingFont = '/F1';
+      let pendingImage = null;
+      let matrix = null;
+      let rect = null;
+      let path = [];
+      let pathIsRect = false;
+
+      layout.commands.forEach(function (command) {
+        const tokens = command.split(/\s+/).filter(Boolean);
+        nums = [];
+        for (let i = 0; i < tokens.length; i++) {
+          const token = tokens[i];
+
+          if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(token)) { nums.push(parseFloat(token)); continue; }
+          if (token[0] === '<') { pendingHex = token; continue; }
+          if (/^\/F\d+$/.test(token)) { pendingFont = token; continue; }
+          if (token[0] === '/') { pendingImage = token; continue; }
+
+          switch (token) {
+            case 'BT': case 'ET': case 'q': case 'Q':
+              nums = [];
+              break;
+            case 'rg':
+              ctx.fillStyle = pdfRgb(nums.slice(-3));
+              nums = [];
+              break;
+            case 'RG':
+              ctx.strokeStyle = pdfRgb(nums.slice(-3));
+              nums = [];
+              break;
+            case 'w':
+              lineWidth = nums.length ? nums[nums.length - 1] : 1;
+              nums = [];
+              break;
+            case 'Tf': {
+              const size = (nums.length ? nums[nums.length - 1] : 12) * scale;
+              if (pendingFont === '/F3') ctx.font = size + 'px EveCalibri';
+              else if (pendingFont === '/F4') ctx.font = size + 'px EveCalibriBold';
+              else if (pendingFont === '/F2') ctx.font = 'bold ' + size + 'px Helvetica, Arial, sans-serif';
+              else ctx.font = size + 'px Helvetica, Arial, sans-serif';
+              nums = [];
+              break;
+            }
+            case 'Tm':
+              tx = nums.length >= 6 ? nums[nums.length - 2] : 0;
+              ty = nums.length >= 6 ? nums[nums.length - 1] : 0;
+              nums = [];
+              break;
+            case 'Tj':
+              if (pendingHex) ctx.fillText(decodePdfHex(pendingHex), X(tx), Y(ty));
+              pendingHex = null;
+              nums = [];
+              break;
+            case 'cm':
+              matrix = nums.slice(-6);
+              nums = [];
+              break;
+            case 'Do': {
+              const img = pendingImage ? images[pendingImage] : null;
+              if (img && matrix && matrix.length === 6) {
+                ctx.drawImage(img, X(matrix[4]), Y(matrix[5] + matrix[3]),
+                  matrix[0] * scale, matrix[3] * scale);
+              }
+              pendingImage = null;
+              matrix = null;
+              nums = [];
+              break;
+            }
+            case 'm':
+              path = nums.length >= 2 ? [[nums[nums.length - 2], nums[nums.length - 1]]] : [];
+              pathIsRect = false;
+              nums = [];
+              break;
+            case 'l':
+              if (nums.length >= 2) path.push([nums[nums.length - 2], nums[nums.length - 1]]);
+              nums = [];
+              break;
+            case 're':
+              rect = nums.slice(-4);
+              pathIsRect = true;
+              nums = [];
+              break;
+            case 'f':
+              if (rect && rect.length === 4) {
+                ctx.fillRect(X(rect[0]), Y(rect[1] + rect[3]), rect[2] * scale, rect[3] * scale);
+              }
+              rect = null;
+              pathIsRect = false;
+              nums = [];
+              break;
+            case 'S': {
+              ctx.lineWidth = lineWidth * scale;
+              if (pathIsRect && rect && rect.length === 4) {
+                ctx.strokeRect(X(rect[0]), Y(rect[1] + rect[3]), rect[2] * scale, rect[3] * scale);
+              } else if (path.length) {
+                ctx.beginPath();
+                path.forEach(function (point, index) {
+                  if (index === 0) ctx.moveTo(X(point[0]), Y(point[1]));
+                  else ctx.lineTo(X(point[0]), Y(point[1]));
+                });
+                ctx.stroke();
+              }
+              rect = null;
+              path = [];
+              pathIsRect = false;
+              nums = [];
+              break;
+            }
+            default:
+              nums = [];
+          }
+        }
+      });
+    }
+
+    async function renderLayoutToJpeg(layout, scale, quality) {
+      await ensureEmbeddedFonts();
+
+      const images = {};
+      for (const name of Object.keys(layout.imageSources)) {
+        try {
+          images[name] = await loadJpegImage(layout.imageSources[name].bytes);
+        } catch (error) {
+          console.warn('Bild ' + name + ' konnte nicht geladen werden.', error);
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(layout.pageWidth * scale);
+      canvas.height = Math.round(layout.pageHeight * scale);
+      const ctx = canvas.getContext('2d');
+      drawLayout(ctx, layout, scale, images);
+
+      return new Promise(function (resolve, reject) {
+        canvas.toBlob(function (blob) {
+          if (blob) resolve(blob);
+          else reject(new Error('JPEG konnte nicht erzeugt werden.'));
+        }, 'image/jpeg', quality);
+      });
+    }
+
     function buildPdf(images, title, logo, person, today) {
       const pageWidth = 595.28;
       const pageHeight = 841.89;
@@ -2323,6 +2537,11 @@
       const firstImageObject = hasLogo ? 8 : 7;
       const imageNumbers = {};
       usableImages.forEach(function (item, i) { imageNumbers[item.index] = firstImageObject + i; });
+
+      // Bildquellen fuer die JPG-Darstellung desselben Layouts.
+      const imageSources = {};
+      if (hasLogo) imageSources['/Logo'] = logo;
+      usableImages.forEach(function (item) { imageSources['/Im' + item.index] = item; });
 
       // Objektnummern fuer die eingebettete Calibri-Schrift (nach den Bildern).
       const imageObjectCount = (hasLogo ? 1 : 0) + usableImages.length;
@@ -2541,6 +2760,14 @@
       append(pdfBytes('trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' +
         xrefPosition + '\n%%EOF\n'));
 
+      // Layout fuer den zusatzlichen JPG-Export merken.
+      buildPdf.lastLayout = {
+        commands: commands,
+        pageWidth: pageWidth,
+        pageHeight: pageHeight,
+        imageSources: imageSources
+      };
+
       return pdfJoin(output);
     }
 
@@ -2650,7 +2877,7 @@
       exportButton.addEventListener('click', async function () {
         const originalLabel = exportButton.textContent;
         exportButton.disabled = true;
-        exportButton.textContent = 'PDF wird erstellt …';
+        exportButton.textContent = 'PDF und JPG werden erstellt …';
 
         try {
           const jpegs = new Array(CELL_COUNT).fill(null);
@@ -2680,22 +2907,39 @@
             birthDate: birthDate.value
           };
           const pdf = buildPdf(jpegs, title, logoImage, person, today);
-          const blob = new Blob([pdf], { type: 'application/pdf' });
-          const downloadUrl = URL.createObjectURL(blob);
-          const link = document.createElement('a');
           const isoDate = today.getFullYear() + '-' +
             String(today.getMonth() + 1).padStart(2, '0') + '-' +
             String(today.getDate()).padStart(2, '0');
           const personPart = [person.lastName, person.firstName].filter(Boolean).join(', ') || 'Patient';
+          const baseName = isoDate + ' ' + personPart + ' HaarTX EVE';
+
+          const blob = new Blob([pdf], { type: 'application/pdf' });
+          const downloadUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
           link.href = downloadUrl;
-          link.download = isoDate + ' ' + personPart + ' HaarTX EVE.pdf';
+          link.download = baseName + '.pdf';
           document.body.appendChild(link);
           link.click();
           link.remove();
           setTimeout(function () { URL.revokeObjectURL(downloadUrl); }, 1000);
+
+          // Zusätzlich ein JPG der ganzen Seite.
+          try {
+            const jpgBlob = await renderLayoutToJpeg(buildPdf.lastLayout, 3, 0.92);
+            const jpgUrl = URL.createObjectURL(jpgBlob);
+            const jpgLink = document.createElement('a');
+            jpgLink.href = jpgUrl;
+            jpgLink.download = baseName + '.jpg';
+            document.body.appendChild(jpgLink);
+            jpgLink.click();
+            jpgLink.remove();
+            setTimeout(function () { URL.revokeObjectURL(jpgUrl); }, 1000);
+          } catch (jpgError) {
+            console.warn('JPG-Export fehlgeschlagen:', jpgError);
+          }
         } catch (error) {
           console.error('PDF-Export fehlgeschlagen:', error);
-          alert('Der PDF-Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
+          alert('Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
         } finally {
           exportButton.textContent = originalLabel;
           exportButton.disabled = false;
