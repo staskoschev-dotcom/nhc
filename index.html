@@ -2526,7 +2526,7 @@
       });
     }
 
-    function buildPdf(images, title, logo, person, today) {
+    function buildPdf(images, title, logo, person, today, documentTitle) {
       const pageWidth = 595.28;
       const pageHeight = 841.89;
       const leftMargin = 68;
@@ -2764,6 +2764,9 @@
         length += chunk.length;
       }
 
+      const infoObjectNumber = objects.length + 1;
+      objects.push(pdfBytes('<< /Title ' + pdfText(documentTitle || title) + ' >>'));
+
       append(pdfBytes('%PDF-1.4\n'));
       objects.forEach(function (object, index) {
         offsets[index + 1] = length;
@@ -2777,8 +2780,8 @@
       for (let i = 1; i <= objects.length; i++) {
         append(pdfBytes(String(offsets[i]).padStart(10, '0') + ' 00000 n \n'));
       }
-      append(pdfBytes('trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' +
-        xrefPosition + '\n%%EOF\n'));
+      append(pdfBytes('trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R /Info ' +
+        infoObjectNumber + ' 0 R >>\nstartxref\n' + xrefPosition + '\n%%EOF\n'));
 
       // Layout fuer den zusatzlichen JPG-Export merken.
       buildPdf.lastLayout = {
@@ -2928,11 +2931,18 @@
             lastName: lastName.value.trim(),
             birthDate: birthDate.value
           };
-          const pdf = buildPdf(jpegs, title, logoImage, person, today);
-          const blob = new Blob([pdf], { type: 'application/pdf' });
-          const pdfUrl = URL.createObjectURL(blob);
+          const isoDate = today.getFullYear() + '-' +
+            String(today.getMonth() + 1).padStart(2, '0') + '-' +
+            String(today.getDate()).padStart(2, '0');
+          const personPart = [person.lastName, person.firstName].filter(Boolean).join(', ') || 'Patient';
+          const baseName = isoDate + ' ' + personPart + ' HaarTX EVE';
+          const fileName = baseName + '.pdf';
+          const pdf = buildPdf(jpegs, title, logoImage, person, today, baseName);
+          const file = new File([pdf], fileName, { type: 'application/pdf' });
+          const pdfUrl = URL.createObjectURL(file);
 
           if (previewWindow && !previewWindow.closed) {
+            previewWindow.document.title = fileName;
             previewWindow.location.href = pdfUrl;
           } else {
             window.location.href = pdfUrl;
