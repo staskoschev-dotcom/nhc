@@ -2897,7 +2897,9 @@
       exportButton.addEventListener('click', async function () {
         const originalLabel = exportButton.textContent;
         exportButton.disabled = true;
-        exportButton.textContent = 'JPG wird erstellt …';
+        exportButton.textContent = 'PDF wird erstellt …';
+        // Fenster synchron im Klick-Event oeffnen, damit iPadOS Safari es nicht blockiert.
+        const previewWindow = window.open('', '_blank');
 
         try {
           const jpegs = new Array(CELL_COUNT).fill(null);
@@ -2926,25 +2928,20 @@
             lastName: lastName.value.trim(),
             birthDate: birthDate.value
           };
-          buildPdf(jpegs, title, logoImage, person, today);
-          const isoDate = today.getFullYear() + '-' +
-            String(today.getMonth() + 1).padStart(2, '0') + '-' +
-            String(today.getDate()).padStart(2, '0');
-          const personPart = [person.lastName, person.firstName].filter(Boolean).join(', ') || 'Patient';
-          const baseName = isoDate + ' ' + personPart + ' HaarTX EVE';
+          const pdf = buildPdf(jpegs, title, logoImage, person, today);
+          const blob = new Blob([pdf], { type: 'application/pdf' });
+          const pdfUrl = URL.createObjectURL(blob);
 
-          const jpgBlob = await renderLayoutToJpeg(buildPdf.lastLayout, 3, 0.92);
-          const jpgUrl = URL.createObjectURL(jpgBlob);
-          const jpgLink = document.createElement('a');
-          jpgLink.href = jpgUrl;
-          jpgLink.download = baseName + '.jpg';
-          document.body.appendChild(jpgLink);
-          jpgLink.click();
-          jpgLink.remove();
-          setTimeout(function () { URL.revokeObjectURL(jpgUrl); }, 1000);
+          if (previewWindow && !previewWindow.closed) {
+            previewWindow.location.href = pdfUrl;
+          } else {
+            window.location.href = pdfUrl;
+          }
+          setTimeout(function () { URL.revokeObjectURL(pdfUrl); }, 300000);
         } catch (error) {
-          console.error('JPG-Export fehlgeschlagen:', error);
-          alert('Der JPG-Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
+          if (previewWindow && !previewWindow.closed) previewWindow.close();
+          console.error('PDF-Export fehlgeschlagen:', error);
+          alert('Der PDF-Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
         } finally {
           exportButton.textContent = originalLabel;
           exportButton.disabled = false;
