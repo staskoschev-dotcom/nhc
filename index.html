@@ -2529,8 +2529,11 @@
     function buildPdf(images, title, logo, person, today) {
       const pageWidth = 595.28;
       const pageHeight = 841.89;
-      const margin = 40;
-      const availableWidth = pageWidth - margin * 2;
+      const leftMargin = 68;
+      const rightMargin = 40;
+      const topMargin = 40;
+      const bottomMargin = 40;
+      const availableWidth = pageWidth - leftMargin - rightMargin;
       const gap = 12;
       const maxCellSize = (availableWidth - gap * 2) / 3;
       let cellSize = maxCellSize;
@@ -2566,25 +2569,25 @@
       const logoHeight = hasLogo ? logoWidth * logo.height / logo.width : 0;
       let logoY = 0;
       if (hasLogo) {
-        logoY = pageHeight - margin - logoHeight;
+        logoY = pageHeight - topMargin - logoHeight;
         commands.push('q ' + formatNumber(logoWidth) + ' 0 0 ' + formatNumber(logoHeight) + ' ' +
-          formatNumber(pageWidth - margin - logoWidth) + ' ' + formatNumber(logoY) + ' cm /Logo Do Q');
+          formatNumber(pageWidth - rightMargin - logoWidth) + ' ' + formatNumber(logoY) + ' cm /Logo Do Q');
       }
 
       const titleWidth = availableWidth - (hasLogo ? logoWidth + 16 : 0);
-      let titleSize = 16;
-      while (titleSize > 10 && textWidth(title, true, titleSize) > titleWidth) titleSize--;
+      let titleSize = 15;
+      while (titleSize > 12 && textWidth(title, true, titleSize) * 1.06 > titleWidth) titleSize--;
 
-      let cursorY = pageHeight - margin - titleSize;
-      for (const line of wrapText(title, true, titleSize, titleWidth)) {
-        commands.push('BT /F2 ' + titleSize + ' Tf 1 0 0 1 ' + formatNumber(margin) + ' ' +
+      let cursorY = pageHeight - topMargin - titleSize;
+      for (const line of wrapText(title, true, titleSize, titleWidth / 1.06)) {
+        commands.push('BT /F2 ' + titleSize + ' Tf 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
           formatNumber(cursorY) + ' Tm ' + pdfText(line) + ' Tj ET');
         cursorY -= titleSize + 4;
       }
 
       const ruleY = Math.min(cursorY - 6, hasLogo ? logoY - 8 : Infinity);
-      commands.push('0.7 w 0.6 0.6 0.6 RG ' + formatNumber(margin) + ' ' + formatNumber(ruleY) +
-        ' m ' + formatNumber(pageWidth - margin) + ' ' + formatNumber(ruleY) + ' l S');
+      commands.push('0.7 w 0.6 0.6 0.6 RG ' + formatNumber(leftMargin) + ' ' + formatNumber(ruleY) +
+        ' m ' + formatNumber(pageWidth - rightMargin) + ' ' + formatNumber(ruleY) + ' l S');
 
       const fullName = [person && person.firstName, person && person.lastName]
         .filter(Boolean).join(' ');
@@ -2596,7 +2599,7 @@
         const personY = ruleY - 20;
         const identityLine = (fullName || '________________') +
           (birthText ? ', Geb. ' + birthText : '');
-        commands.push('BT /F1 12 Tf 0.1 0.1 0.1 rg 1 0 0 1 ' + formatNumber(margin) + ' ' +
+        commands.push('BT /F1 12 Tf 0.1 0.1 0.1 rg 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
           formatNumber(personY) + ' Tm ' + pdfText(identityLine) + ' Tj ET');
         gridTop = personY - 18;
       }
@@ -2616,18 +2619,20 @@
       const declarationHeight = 22 + (declarationLines.length + 1) * declarationLeading +
         8 + (declarationLeading + 14) + declarationLeading + 10;
 
-      const maxGridHeight = gridTop - margin - 12 - declarationHeight;
+      const maxGridHeight = gridTop - bottomMargin - 12 - declarationHeight;
       cellSize = Math.max(60, Math.min(maxCellSize, (maxGridHeight - gap * 2) / 3));
 
       const todayText = String(today.getDate()).padStart(2, '0') + '.' +
         String(today.getMonth() + 1).padStart(2, '0') + '.' + today.getFullYear();
 
+      const gridWidth = cellSize * 3 + gap * 2;
+      const gridLeft = leftMargin + (availableWidth - gridWidth) / 2;
       const gridBottom = gridTop - (cellSize * 3 + gap * 2);
 
       for (let i = 0; i < 9; i++) {
         const row = Math.floor(i / 3);
         const col = i % 3;
-        const x = margin + col * (cellSize + gap);
+        const x = gridLeft + col * (cellSize + gap);
         const y = gridBottom + (2 - row) * (cellSize + gap);
 
         if (imageNumbers[i]) {
@@ -2646,9 +2651,9 @@
 
       // Zeile 1: "Hiermit bestätige ich, " + fett: Name, geb. Datum + ","
       const prefix = declarationLines[0];
-      commands.push('BT /F3 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(margin) + ' ' +
+      commands.push('BT /F3 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
         formatNumber(declarationY) + ' Tm ' + pdfText(prefix) + ' Tj ET');
-      const identityX = margin + calibriTextWidth(prefix, declarationFontSize);
+      const identityX = leftMargin + calibriTextWidth(prefix, declarationFontSize);
       commands.push('BT /F4 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(identityX) + ' ' +
         formatNumber(declarationY) + ' Tm ' + pdfText(identity) + ' Tj ET');
       const commaX = identityX + calibriBoldTextWidth(identity, declarationFontSize);
@@ -2657,17 +2662,17 @@
       declarationY -= declarationLeading;
 
       for (let i = 1; i < declarationLines.length; i++) {
-        commands.push('BT /F3 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(margin) + ' ' +
+        commands.push('BT /F3 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
           formatNumber(declarationY) + ' Tm ' + pdfText(declarationLines[i]) + ' Tj ET');
         declarationY -= declarationLeading;
       }
 
       declarationY -= 8;
-      commands.push('BT /F4 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(margin) + ' ' +
+      commands.push('BT /F4 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
         formatNumber(declarationY) + ' Tm ' + pdfText('Datum: ' + todayText) + ' Tj ET');
 
       declarationY -= declarationLeading + 14;
-      commands.push('BT /F4 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(margin) + ' ' +
+      commands.push('BT /F4 ' + declarationFontSize + ' Tf 1 0 0 1 ' + formatNumber(leftMargin) + ' ' +
         formatNumber(declarationY) + ' Tm ' +
         pdfText('Unterschrift Patient:__________________________________') + ' Tj ET');
 
