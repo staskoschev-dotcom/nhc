@@ -211,7 +211,7 @@
     <p class="hint">Klicken Sie auf eine Zelle, um ein Bild auszuwählen oder zu ersetzen. Es können auch mehrere Dateien auf einmal gewählt werden.</p>
 
     <div class="footer">
-      <button type="button" id="exportButton">PDF Export</button>
+      <button type="button" id="exportButton">Runterladen</button>
     </div>
   </main>
 
@@ -2961,7 +2961,7 @@
           console.error('PDF-Export fehlgeschlagen:', error);
           alert('Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
         } finally {
-          exportButton.textContent = originalLabel;
+          exportButton.textContent = 'PDF Export';
           exportButton.disabled = false;
         }
       });
