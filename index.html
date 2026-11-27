@@ -2901,8 +2901,6 @@
         const originalLabel = exportButton.textContent;
         exportButton.disabled = true;
         exportButton.textContent = 'PDF wird erstellt …';
-        // Fenster synchron im Klick-Event oeffnen, damit iPadOS Safari es nicht blockiert.
-        const previewWindow = window.open('', '_blank');
 
         try {
           const jpegs = new Array(CELL_COUNT).fill(null);
@@ -2938,18 +2936,17 @@
           const baseName = isoDate + ' ' + personPart + ' HaarTX EVE';
           const fileName = baseName + '.pdf';
           const pdf = buildPdf(jpegs, title, logoImage, person, today, baseName);
-          const file = new File([pdf], fileName, { type: 'application/pdf' });
-          const pdfUrl = URL.createObjectURL(file);
+          const blob = new Blob([pdf], { type: 'application/pdf' });
+          const pdfUrl = URL.createObjectURL(blob);
 
-          if (previewWindow && !previewWindow.closed) {
-            previewWindow.document.title = fileName;
-            previewWindow.location.href = pdfUrl;
-          } else {
-            window.location.href = pdfUrl;
-          }
-          setTimeout(function () { URL.revokeObjectURL(pdfUrl); }, 300000);
+          const link = document.createElement('a');
+          link.href = pdfUrl;
+          link.download = fileName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(function () { URL.revokeObjectURL(pdfUrl); }, 60000);
         } catch (error) {
-          if (previewWindow && !previewWindow.closed) previewWindow.close();
           console.error('PDF-Export fehlgeschlagen:', error);
           alert('Der PDF-Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.');
         } finally {
